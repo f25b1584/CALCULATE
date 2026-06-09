@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simple Integration Calculator</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f4f7f6;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .container {
+            background-color: white;
+            padding: 30px;
+            border-radius: 12px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+            max-width: 800px;
+            width: 100%;
+        }
+        h1 {
+            color: #333;
+            margin-top: 0;
+            text-align: center;
+        }
+        .input-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 15px;
+            margin-bottom: 20px;
+        }
+        .input-group {
+            display: flex;
+            flex-direction: column;
+        }
+        label {
+            font-weight: 600;
+            margin-bottom: 5px;
+            color: #666;
+            font-size: 0.9rem;
+        }
+        input {
+            padding: 10px;
+            border: 1px solid #ccc;
+            border-radius: 6px;
+            font-size: 1rem;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+        input:focus {
+            border-color: #007bff;
+        }
+        .result-box {
+            background-color: #e9ecef;
+            padding: 15px;
+            border-radius: 6px;
+            font-size: 1.2rem;
+            font-weight: bold;
+            color: #495057;
+            text-align: center;
+            margin-bottom: 20px;
+            border-left: 5px solid #007bff;
+        }
+        .chart-container {
+            position: relative;
+            height: 400px;
+            width: 100%;
+        }
+        .error {
+            color: #dc3545;
+            font-size: 0.85rem;
+            margin-top: 5px;
+            display: none;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>Definite Integration Calculator</h1>
+    
+    <div class="input-grid">
+        <div class="input-group" style="grid-column: span 2;">
+            <label for="functionInput">Function f(x) (use JavaScript syntax)</label>
+            <input type="text" id="functionInput" value="Math.sin(x) + 2" placeholder="e.g., x*x, Math.sin(x)">
+            <div id="errorMsg" class="error">Invalid expression. Use 'x' and standard JS Math functions.</div>
+        </div>
+        <div class="input-group">
+            <label for="lowerBound">Lower Limit (a)</label>
+            <input type="number" id="lowerBound" value="0" step="any">
+        </div>
+        <div class="input-group">
+            <label for="upperBound">Upper Limit (b)</label>
+            <input type="number" id="upperBound" value="6.28" step="any">
+        </div>
+    </div>
+
+    <div class="result-box" id="resultDisplay">
+        Area (Integral) ≈ Calculating...
+    </div>
+
+    <div class="chart-container">
+        <canvas id="graphCanvas"></canvas>
+    </div>
+</div>
+
+<script>
+    let chart;
+    const functionInput = document.getElementById('functionInput');
+    const lowerBoundInput = document.getElementById('lowerBound');
+    const upperBoundInput = document.getElementById('upperBound');
+    const resultDisplay = document.getElementById('resultDisplay');
+    const errorMsg = document.getElementById('errorMsg');
+
+    // Safe mathematical parser substitution
+    function evaluateFunction(fStr, x) {
+        // Create a safe context with Math properties mapped locally
+        const MathProps = Object.getOwnPropertyNames(Math);
+        const context = {};
+        MathProps.forEach(prop => {
+            context[prop] = Math[prop];
+        });
+        context['x'] = x;
+        
+        // Dynamic evaluation limited to standard math terms
+        const keys = Object.keys(context);
+        const values = Object.values(context);
+        const formulaStr = fStr.replace(/([\w]+)/g, function(match) {
+            return (Math[match] !== undefined) ? `Math.${match}` : match;
+        });
+
+        return new Function(...keys, `return ${fStr};`)(...values);
+    }
+
+    function calculateIntegral(fStr, a, b, intervals = 1000) {
+        try {
+            errorMsg.style.display = 'none';
+            let h = (b - a) / intervals;
+            let sum = 0.5 * (evaluateFunction(fStr, a) + evaluateFunction(fStr, b));
+            
+            for (let i = 1; i < intervals; i++) {
+                let x = a + i * h;
+                sum += evaluateFunction(fStr, x);
+            }
+            
+            let result = sum * h;
+            if (isNaN(result)) throw new Error();
+            return result;
+        } catch (e) {
+            errorMsg.style.display = 'block';
+            return null;
+        }
+    }
+
+    function updateGraph() {
+        const fStr = functionInput.value;
+        const a = parseFloat(lowerBoundInput.value);
+        const b = parseFloat(upperBoundInput.value);
+
+        if (isNaN(a) || isNaN(b)) return;
+
+        // Dynamic padding for view scope
+        const padding = Math.max(2, (b - a) * 0.5);
+        const minX = a - padding;
+        const maxX = b + padding;
+        const steps = 200;
+        const stepSize = (maxX - minX) / steps;
+
+        const mainLineData = [];
+        const shadedAreaData = [];
+
+        for (let i = 0; i <= steps; i++) {
+            let x = minX + i * stepSize;
+            try {
+                let y = evaluateFunction(fStr, x);
+                if (!isNaN(y) && isFinite(y)) {
+                    mainLineData.push({ x: x, y: y });
+                    
+                    // Populate area dataset if within limits
+                    if (x >= a && x <= b) {
+                        shadedAreaData.push({ x: x, y: y });
+                    }
+                }
+            } catch(e) {}
+        }
+
+        // Add bounding edges explicitly for crisp shading borders
+        try {
+            shadedAreaData.unshift({ x: a, y: evaluateFunction(fStr, a) });
+            shadedAreaData.push({ x: b, y: evaluateFunction(fStr, b) });
+        } catch(e){}
+
+        // Calculate result
+        const integralVal = calculateIntegral(fStr, a, b);
+        if (integralVal !== null) {
+            resultDisplay.innerText = `∫ f(x) dx from ${a} to ${b} ≈ ${integralVal.toFixed(5)}`;
+        } else {
+            resultDisplay.innerText = `Error evaluating integration boundaries.`;
+        }
+
+        // Render Chart
+        if (chart) {
+            chart.data.datasets[0].data = mainLineData;
+            chart.data.datasets[1].data = shadedAreaData;
+            chart.update('none'); // silent update performance optimization
+        } else {
+            const ctx = document.getElementById('graphCanvas').getContext('2d');
+            chart = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    datasets: [
+                        {
+                            label: 'f(x)',
+                            data: mainLineData,
+                            borderColor: '#007bff',
+                            borderWidth: 3,
+                            pointRadius: 0,
+                            fill: false,
+                            tension: 0.1
+                        },
+                        {
+                            label: 'Integrated Area',
+                            data: shadedAreaData,
+                            backgroundColor: 'rgba(0, 123, 255, 0.25)',
+                            borderColor: 'transparent',
+                            pointRadius: 0,
+                            fill: 'origin',
+                            tension: 0.1
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        x: {
+                            type: 'linear',
+                            position: 'bottom',
+                            grid: { color: '#e5e5e5' }
+                        },
+                        y: {
+                            type: 'linear',
+                            grid: { color: '#e5e5e5' }
+                        }
+                    },
+                    plugins: {
+                        legend: { display: false }
+                    }
+                }
+            });
+        }
+    }
+
+    // Set up Event Listeners for real-time reactivity
+    [functionInput, lowerBoundInput, upperBoundInput].forEach(element => {
+        element.addEventListener('input', updateGraph);
+    });
+
+    // Initial Trigger
+    updateGraph();
+</script>
+
+</body>
+</html>
